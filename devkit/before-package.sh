@@ -32,3 +32,7 @@ rm -rf "${THEOS_STAGING_DIR:?}/Library"
 
 # Pseudo code signing
 ldid -Sapp/TrollVNC/TrollVNC/TrollVNC.entitlements "$THEOS_STAGING_DIR/Applications/TrollVNC.app"
+# ldid signs a bundle's nested executables without entitlements; re-sign them
+# individually so the daemon and the manager keep their private entitlements.
+ldid -Ssrc/trollvncserver.entitlements "$THEOS_STAGING_DIR/Applications/TrollVNC.app/trollvncserver"
+ldid -Ssrc/trollvncmanager.entitlements "$THEOS_STAGING_DIR/Applications/TrollVNC.app/trollvncmanager"

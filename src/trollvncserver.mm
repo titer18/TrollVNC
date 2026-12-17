@@ -471,6 +471,13 @@ static void parseDaemonOptions(void) {
                                                              error:nil];
             if (data) {
                 [data writeToFile:@"/tmp/trollvnc-ax-probe.json" atomically:YES];
+                NSData *compact = [NSJSONSerialization dataWithJSONObject:probe options:0 error:nil];
+                if (compact) {
+                    NSString *line = [[NSString alloc] initWithData:compact encoding:NSUTF8StringEncoding];
+                    if (line) {
+                        fprintf(stderr, "[AXProbe] %s\n", line.UTF8String);
+                    }
+                }
             }
             [AXInspector shutdown];
             CFPreferencesSetAppValue(CFSTR("AXProbe"), kCFBooleanFalse, CFSTR("com.82flex.trollvnc"));
