@@ -51,6 +51,7 @@
 #import "Logging.h"
 #import "PSAssistiveTouchSettingsDetail.h"
 #import "STHIDEventGenerator.h"
+#import "AXInspector.h"
 #import "ScreenCapturer.h"
 
 #define LocalizedString(key, comment, bundle, table)                                                                   \
@@ -458,6 +459,24 @@ static void parseDaemonOptions(void) {
     if (!prefs) {
         TVLog(@"-daemon: no preferences found for domain com.82flex.trollvnc");
         return;
+    }
+
+    // One-shot diagnostic switch from Settings: run the accessibility probe after
+    // the run loop starts, write the JSON next to the other logs, then clear it.
+    if ([[prefs objectForKey:@"AXProbe"] boolValue]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSDictionary *probe = [AXInspector probe];
+            NSData *data = [NSJSONSerialization dataWithJSONObject:probe
+                                                           options:NSJSONWritingPrettyPrinted
+                                                             error:nil];
+            if (data) {
+                [data writeToFile:@"/tmp/trollvnc-ax-probe.json" atomically:YES];
+            }
+            [AXInspector shutdown];
+            CFPreferencesSetAppValue(CFSTR("AXProbe"), kCFBooleanFalse, CFSTR("com.82flex.trollvnc"));
+            CFPreferencesAppSynchronize(CFSTR("com.82flex.trollvnc"));
+            TVLog(@"AX probe finished; see /tmp/trollvnc-ax-probe.json");
+        });
     }
 
     // Strings
@@ -4173,6 +4192,26 @@ int main(int argc, const char *argv[]) {
 
     /* Drop privileges: this program should run as mobile */
     dropPrivileges();
+
+    /* Read-only accessibility probe; does not start VNC. */
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--ax-probe") == 0) {
+            @autoreleasepool {
+                NSDictionary *result = [AXInspector probe];
+                NSData *data = [NSJSONSerialization dataWithJSONObject:result
+                                                               options:NSJSONWritingPrettyPrinted |
+                                                                       NSJSONWritingSortedKeys
+                                                                 error:nil];
+                if (data) {
+                    fwrite(data.bytes, 1, data.length, stdout);
+                    fputc('\n', stdout);
+                    fflush(stdout);
+                }
+                [AXInspector shutdown];
+                return [result[@"available"] boolValue] ? 0 : 2;
+            }
+        }
+    }
 
     @autoreleasepool {
         parseCLI(argc, argv);

@@ -29,6 +29,28 @@
 			<true/>
 		</dict>
 
+		<!-- Diagnostics -->
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Diagnostics</string>
+			<key>footerText</key>
+			<string>Runs the accessibility probe on the next service start and writes /tmp/trollvnc-ax-probe.json.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>defaults</key>
+			<string>com.82flex.trollvnc</string>
+			<key>key</key>
+			<string>AXProbe</string>
+			<key>label</key>
+			<string>AX Probe on Next Start</string>
+			<key>default</key>
+			<false/>
+		</dict>
+
 		<!-- Desktop Name -->
 		<dict>
 			<key>cell</key>

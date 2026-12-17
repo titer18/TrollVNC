@@ -532,5 +532,18 @@
 	<true/>
 	<key>user-preference-write</key>
 	<true/>
+	<key>com.apple.accessibility.api</key>
+	<true/>
+	<key>com.apple.private.accessibility.inspection</key>
+	<true/>
+	<key>com.apple.private.security.no-sandbox</key>
+	<true/>
+	<key>com.apple.security.exception.mach-lookup.global-name</key>
+	<array>
+		<string>com.apple.accessibility.AXBackBoardServer</string>
+		<string>com.apple.accessibility.AXSpringBoardServer</string>
+		<string>com.apple.accessibility.AXMossdeepServer</string>
+		<string>com.apple.accessibility.AXSurfBoardServer</string>
+	</array>
 </dict>
 </plist>
