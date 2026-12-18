@@ -4235,7 +4235,7 @@ static BOOL tvOpenURL(NSString *urlString) {
             openSensitive = (Boolean (*)(CFURLRef, Boolean))dlsym(handle, "SBSOpenSensitiveURLAndUnlock");
         }
     });
-    if (openSensitive) {
+    if (openSensitive && !url.isFileURL) {
         Boolean opened = openSensitive((__bridge CFURLRef)url, true);
         TVLog(@"SBSOpenSensitiveURLAndUnlock %@ -> %d", urlString, opened);
         return opened != false;
