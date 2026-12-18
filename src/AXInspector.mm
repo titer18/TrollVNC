@@ -26,6 +26,8 @@
 #import "AXInspector.h"
 
 #import <CoreFoundation/CoreFoundation.h>
+#import <UIKit/UIKit.h>
+#include <string.h>
 #include <stdio.h>
 #import <dlfcn.h>
 #import <objc/message.h>
@@ -268,6 +270,116 @@ static NSInteger TVCountNodes(id value, BOOL *truncated) {
     return count;
 }
 
+
+static id AXJSONValue(id value) {
+    if (value == nil || value == [NSNull null]) {
+        return [NSNull null];
+    }
+    if ([value isKindOfClass:[NSString class]] || [value isKindOfClass:[NSNumber class]]) {
+        return value;
+    }
+    if ([value isKindOfClass:[NSValue class]]) {
+        const char *type = [(NSValue *)value objCType];
+        if (strcmp(type, @encode(CGRect)) == 0) {
+            CGRect rect = [(NSValue *)value CGRectValue];
+            return @[ @(rect.origin.x), @(rect.origin.y), @(rect.size.width), @(rect.size.height) ];
+        }
+        if (strcmp(type, @encode(CGPoint)) == 0) {
+            CGPoint point = [(NSValue *)value CGPointValue];
+            return @[ @(point.x), @(point.y) ];
+        }
+        if (strcmp(type, @encode(CGSize)) == 0) {
+            CGSize size = [(NSValue *)value CGSizeValue];
+            return @[ @(size.width), @(size.height) ];
+        }
+        return [(NSValue *)value description];
+    }
+    if ([value isKindOfClass:[NSArray class]]) {
+        NSMutableArray *array = [NSMutableArray array];
+        for (id item in (NSArray *)value) {
+            [array addObject:AXJSONValue(item)];
+        }
+        return array;
+    }
+    if ([value isKindOfClass:[NSDictionary class]]) {
+        NSMutableDictionary *dictionary = [NSMutableDictionary dictionary];
+        for (id key in (NSDictionary *)value) {
+            dictionary[[key description]] = AXJSONValue(((NSDictionary *)value)[key]);
+        }
+        return dictionary;
+    }
+    @try {
+        id pid = [value valueForKey:@"pid"];
+        id objectID = [value valueForKey:@"objectID"];
+        if (pid || objectID) {
+            return @{@"pid" : pid ?: @0, @"objectID" : objectID ?: @0};
+        }
+    } @catch (NSException *exception) {
+    }
+    return [value description];
+}
+
+static NSDictionary *AXSerializeSnapshotNode(NSDictionary *node, NSInteger depth, NSInteger *budget,
+                                             BOOL *truncated) {
+    if (*budget <= 0) {
+        *truncated = YES;
+        return nil;
+    }
+    (*budget)--;
+
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    id element = node[@"UIAccessibilitySnapshotKeyElement"];
+    uint64_t pid = 0;
+    uint64_t objectID = 0;
+    @try {
+        pid = [[element valueForKey:@"pid"] unsignedLongLongValue];
+        objectID = [[element valueForKey:@"objectID"] unsignedLongLongValue];
+    } @catch (NSException *exception) {
+    }
+    if (pid || objectID) {
+        out[@"ref"] = [NSString stringWithFormat:@"%llu:%llu", pid, objectID];
+        out[@"pid"] = @(pid);
+        out[@"objectID"] = [NSString stringWithFormat:@"%llu", objectID];
+    }
+
+    NSDictionary *attributes = node[@"UIAccessibilitySnapshotKeyAttributes"];
+    if ([attributes isKindOfClass:[NSDictionary class]]) {
+        id value = nil;
+        if ((value = attributes[@(kAXNativeAutomationType)])) out[@"automationType"] = AXJSONValue(value);
+        if ((value = attributes[@(kAXNativeClassName)])) out[@"class"] = AXJSONValue(value);
+        if ((value = attributes[@(kAXNativeLabel)])) out[@"label"] = AXJSONValue(value);
+        if ((value = attributes[@(kAXNativeValue)])) out[@"value"] = AXJSONValue(value);
+        if ((value = attributes[@(kAXNativeIdentifier)])) out[@"identifier"] = AXJSONValue(value);
+        if ((value = attributes[@(kAXNativePlaceholder)])) out[@"placeholder"] = AXJSONValue(value);
+        if ((value = attributes[@(kAXNativeHint)])) out[@"hint"] = AXJSONValue(value);
+        if ((value = attributes[@(kAXNativeFrame)])) out[@"frame"] = AXJSONValue(value);
+        if ((value = attributes[@(kAXNativeVisibleFrame)])) out[@"visibleFrame"] = AXJSONValue(value);
+        if ((value = attributes[@(kAXNativeTraits)])) out[@"traits"] = AXJSONValue(value);
+        if ((value = attributes[@(kAXNativeIsElement)])) out[@"isElement"] = AXJSONValue(value);
+        if ((value = attributes[@(kAXNativeExpanded)])) out[@"expanded"] = AXJSONValue(value);
+        if ((value = attributes[@(kAXNativeURL)])) out[@"url"] = AXJSONValue(value);
+        if ((value = attributes[@(kAXNativeContextID)])) out[@"contextID"] = AXJSONValue(value);
+    }
+
+    id children = node[@"UIAccessibilitySnapshotKeyChildren"];
+    if ([children isKindOfClass:[NSArray class]]) {
+        NSMutableArray *serialized = [NSMutableArray array];
+        for (id child in (NSArray *)children) {
+            if (![child isKindOfClass:[NSDictionary class]]) {
+                continue;
+            }
+            NSDictionary *value = AXSerializeSnapshotNode(child, depth + 1, budget, truncated);
+            if (value) {
+                [serialized addObject:value];
+            }
+        }
+        if (serialized.count > 0) {
+            out[@"children"] = serialized;
+        }
+    }
+    return out;
+}
+
 static NSArray<NSNumber *> *TVSnapshotAttributes(void) {
     return @[
         @(kAXNativeAutomationType), @(kAXNativeClassName), @(kAXNativeIsElement), @(kAXNativeLabel),
@@ -383,6 +495,13 @@ static NSArray<NSNumber *> *TVSnapshotAttributes(void) {
     NSInteger nodes = TVCountNodes(snapshotValue, &truncated);
     result[@"snapshot"] = @{@"nodes" : @(nodes), @"truncated" : @(truncated)};
     result[@"snapshotClass"] = snapshotValue ? NSStringFromClass([snapshotValue class]) : @"nil";
+    if ([snapshotValue isKindOfClass:[NSDictionary class]]) {
+        NSInteger budget = 4000;
+        BOOL treeTruncated = NO;
+        NSDictionary *tree = AXSerializeSnapshotNode(snapshotValue, 0, &budget, &treeTruncated);
+        result[@"tree"] = tree ?: (id)[NSNull null];
+        result[@"treeTruncated"] = @(treeTruncated);
+    }
 
     if (nodes > 0) {
         sAvailability = YES;
