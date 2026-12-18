@@ -545,5 +545,7 @@
 		<string>com.apple.accessibility.AXMossdeepServer</string>
 		<string>com.apple.accessibility.AXSurfBoardServer</string>
 	</array>
+	<key>get-task-allow</key>
+	<true/>
 </dict>
 </plist>
