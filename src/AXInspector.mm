@@ -365,9 +365,9 @@ static NSArray<NSNumber *> *TVSnapshotAttributes(void) {
     // Request 3: one accessibility snapshot (attribute 52, depth 8).
     NSDictionary *parameter = @{
         @"attributes" : TVSnapshotAttributes(),
-        @"maxDepth" : @(9),
-        @"maxChildren" : @(32),
-        @"maxArrayCount" : @(32),
+        @"maxDepth" : @(30),
+        @"maxChildren" : @(128),
+        @"maxArrayCount" : @(128),
         @"traverseFromParentsToChildren" : @YES,
         @"snapshotKeyHonorModalViews" : @YES,
     };

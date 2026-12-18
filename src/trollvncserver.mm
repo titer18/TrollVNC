@@ -464,7 +464,13 @@ static void parseDaemonOptions(void) {
     // One-shot diagnostic switch from Settings: run the accessibility probe after
     // the run loop starts, write the JSON next to the other logs, then clear it.
     if ([[prefs objectForKey:@"AXProbe"] boolValue]) {
-        dispatch_async(dispatch_get_main_queue(), ^{
+        double probeDelay = 10.0;
+        NSNumber *probeDelayN = [prefs objectForKey:@"AXProbeDelay"];
+        if ([probeDelayN isKindOfClass:[NSNumber class]]) {
+            probeDelay = MAX(0.0, MIN(60.0, probeDelayN.doubleValue));
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(probeDelay * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
             NSDictionary *probe = [AXInspector probe];
             NSData *data = [NSJSONSerialization dataWithJSONObject:probe
                                                            options:NSJSONWritingPrettyPrinted
