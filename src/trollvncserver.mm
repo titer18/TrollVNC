@@ -21,6 +21,7 @@
 
 #import <Accelerate/Accelerate.h>
 #import <Foundation/Foundation.h>
+#import <dlfcn.h>
 
 #import <arpa/inet.h>
 #import <atomic>
@@ -75,6 +76,8 @@ static BOOL gViewOnly = NO;
 static double gKeepAliveSec = 0.0; // 15..86400
 static BOOL gClipboardEnabled = YES;
 static BOOL gIsDaemonMode = NO; // set when launched with -daemon
+
+static void tvRunAXProbeNow(void);
 
 static double gScale = 1.0; // 0 < scale <= 1.0, 1.0 = no scaling
 // Preferred frame rate range (0 = unspecified)
@@ -471,24 +474,7 @@ static void parseDaemonOptions(void) {
         }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(probeDelay * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
-            NSDictionary *probe = [AXInspector probe];
-            NSData *data = [NSJSONSerialization dataWithJSONObject:probe
-                                                           options:NSJSONWritingPrettyPrinted
-                                                             error:nil];
-            if (data) {
-                [data writeToFile:@"/tmp/trollvnc-ax-probe.json" atomically:YES];
-                NSData *compact = [NSJSONSerialization dataWithJSONObject:probe options:0 error:nil];
-                if (compact) {
-                    NSString *line = [[NSString alloc] initWithData:compact encoding:NSUTF8StringEncoding];
-                    if (line) {
-                        fprintf(stderr, "[AXProbe] %s\n", line.UTF8String);
-                    }
-                }
-            }
-            [AXInspector shutdown];
-            CFPreferencesSetAppValue(CFSTR("AXProbe"), kCFBooleanFalse, CFSTR("com.82flex.trollvnc"));
-            CFPreferencesAppSynchronize(CFSTR("com.82flex.trollvnc"));
-            TVLog(@"AX probe finished; see /tmp/trollvnc-ax-probe.json");
+            tvRunAXProbeNow();
         });
     }
 
@@ -4201,6 +4187,100 @@ static void ensureSingleton(const char *argv[]) {
 }
 #endif
 
+
+static NSString *tvMediaPath(NSString *name) {
+#if TARGET_IPHONE_SIMULATOR
+    return [NSTemporaryDirectory() stringByAppendingPathComponent:name];
+#else
+    return [@"/var/mobile/Media" stringByAppendingPathComponent:name];
+#endif
+}
+
+static void tvRunAXProbeNow(void) {
+    NSDictionary *probe = [AXInspector probe];
+    NSData *pretty = [NSJSONSerialization dataWithJSONObject:probe
+                                                     options:NSJSONWritingPrettyPrinted
+                                                       error:nil];
+    if (pretty) {
+        [pretty writeToFile:tvMediaPath(@"trollvnc-ax-probe.json") atomically:YES];
+        [pretty writeToFile:@"/tmp/trollvnc-ax-probe.json" atomically:YES];
+    }
+    NSData *compact = [NSJSONSerialization dataWithJSONObject:probe options:0 error:nil];
+    if (compact) {
+        NSString *line = [[NSString alloc] initWithData:compact encoding:NSUTF8StringEncoding];
+        if (line) {
+            TVLog(@"[AXProbe] %@", line);
+        }
+    }
+    [AXInspector shutdown];
+    CFPreferencesSetAppValue(CFSTR("AXProbe"), kCFBooleanFalse, CFSTR("com.82flex.trollvnc"));
+    CFPreferencesAppSynchronize(CFSTR("com.82flex.trollvnc"));
+    TVLog(@"AX probe finished; see %@", tvMediaPath(@"trollvnc-ax-probe.json"));
+}
+
+static BOOL tvOpenURL(NSString *urlString) {
+    NSURL *url = [NSURL URLWithString:urlString];
+    if (!url) {
+        return NO;
+    }
+    Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
+    if (!workspaceClass) {
+        dlopen("/System/Library/Frameworks/MobileCoreServices.framework/MobileCoreServices", RTLD_NOW);
+        workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
+    }
+    if (!workspaceClass) {
+        return NO;
+    }
+    id workspace = [workspaceClass performSelector:@selector(defaultWorkspace)];
+    if (workspace == nil) {
+        return NO;
+    }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+    if ([workspace respondsToSelector:@selector(openURL:withOptions:)]) {
+        [workspace performSelector:@selector(openURL:withOptions:) withObject:url withObject:@{}];
+        return YES;
+    }
+    if ([workspace respondsToSelector:@selector(openURL:)]) {
+        [workspace performSelector:@selector(openURL:) withObject:url];
+        return YES;
+    }
+#pragma clang diagnostic pop
+    return NO;
+}
+
+static dispatch_source_t gMediaWatcher;
+
+static void tvStartMediaWatcher(void) {
+    dispatch_queue_t queue = dispatch_queue_create("com.82flex.trollvnc.media", NULL);
+    gMediaWatcher = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
+    dispatch_source_set_timer(gMediaWatcher, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC,
+                              (uint64_t)(200 * NSEC_PER_MSEC));
+    dispatch_source_set_event_handler(gMediaWatcher, ^{
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSString *probeTrigger = tvMediaPath(@"trollvnc-ax-trigger");
+        if ([fm fileExistsAtPath:probeTrigger]) {
+            [fm removeItemAtPath:probeTrigger error:nil];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                tvRunAXProbeNow();
+            });
+        }
+        NSString *installTrigger = tvMediaPath(@"trollvnc-install-url");
+        if ([fm fileExistsAtPath:installTrigger]) {
+            NSString *urlString = [NSString stringWithContentsOfFile:installTrigger
+                                                            encoding:NSUTF8StringEncoding
+                                                               error:nil];
+            [fm removeItemAtPath:installTrigger error:nil];
+            urlString = [urlString stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if (urlString.length > 0) {
+                BOOL opened = tvOpenURL(urlString);
+                TVLog(@"media install trigger: %@ -> %d", urlString, opened);
+            }
+        }
+    });
+    dispatch_resume(gMediaWatcher);
+}
+
 int main(int argc, const char *argv[]) {
 
     /* Drop privileges: this program should run as mobile */
@@ -4264,6 +4344,7 @@ int main(int argc, const char *argv[]) {
         installTerminationHandlers();
 
         tvStartControlSocketIfNeeded();
+        tvStartMediaWatcher();
     }
 
     CFRunLoopRun();
