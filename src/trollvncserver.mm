@@ -4225,6 +4225,22 @@ static BOOL tvOpenURL(NSString *urlString) {
     if (!url) {
         return NO;
     }
+
+    static Boolean (*openSensitive)(CFURLRef, Boolean);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *handle = dlopen(
+            "/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_NOW);
+        if (handle) {
+            openSensitive = (Boolean (*)(CFURLRef, Boolean))dlsym(handle, "SBSOpenSensitiveURLAndUnlock");
+        }
+    });
+    if (openSensitive) {
+        Boolean opened = openSensitive((__bridge CFURLRef)url, true);
+        TVLog(@"SBSOpenSensitiveURLAndUnlock %@ -> %d", urlString, opened);
+        return opened != false;
+    }
+
     Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
     if (!workspaceClass) {
         dlopen("/System/Library/Frameworks/MobileCoreServices.framework/MobileCoreServices", RTLD_NOW);
@@ -4239,6 +4255,10 @@ static BOOL tvOpenURL(NSString *urlString) {
     }
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+    if ([workspace respondsToSelector:@selector(openSensitiveURL:withOptions:)]) {
+        [workspace performSelector:@selector(openSensitiveURL:withOptions:) withObject:url withObject:@{}];
+        return YES;
+    }
     if ([workspace respondsToSelector:@selector(openURL:withOptions:)]) {
         [workspace performSelector:@selector(openURL:withOptions:) withObject:url withObject:@{}];
         return YES;
@@ -4275,8 +4295,10 @@ static void tvStartMediaWatcher(void) {
             [fm removeItemAtPath:installTrigger error:nil];
             urlString = [urlString stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
             if (urlString.length > 0) {
-                BOOL opened = tvOpenURL(urlString);
-                TVLog(@"media install trigger: %@ -> %d", urlString, opened);
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                    BOOL opened = tvOpenURL(urlString);
+                    TVLog(@"media install trigger: %@ -> %d", urlString, opened);
+                });
             }
         }
     });
