@@ -466,7 +466,9 @@ static void parseDaemonOptions(void) {
 
     // One-shot diagnostic switch from Settings: run the accessibility probe after
     // the run loop starts, write the JSON next to the other logs, then clear it.
-    if ([[prefs objectForKey:@"AXProbe"] boolValue]) {
+    NSNumber *axProbeNumber = [prefs objectForKey:@"AXProbe"];
+    BOOL axProbeEnabled = axProbeNumber ? axProbeNumber.boolValue : YES;
+    if (axProbeEnabled) {
         double probeDelay = 10.0;
         NSNumber *probeDelayN = [prefs objectForKey:@"AXProbeDelay"];
         if ([probeDelayN isKindOfClass:[NSNumber class]]) {

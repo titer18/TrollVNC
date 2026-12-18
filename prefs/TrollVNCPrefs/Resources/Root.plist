@@ -48,7 +48,7 @@
 			<key>label</key>
 			<string>AX Probe on Next Start</string>
 			<key>default</key>
-			<false/>
+			<true/>
 		</dict>
 
 		<!-- Desktop Name -->
